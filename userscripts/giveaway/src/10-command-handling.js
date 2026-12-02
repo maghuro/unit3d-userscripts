@@ -28,7 +28,7 @@
             const settlementSafeCommands = new Set([
                 "time", "entries", "bon", "number", "gift", "range", "scale",
                 "stats", "top", "most", "sponsors", "unlucky", "largest",
-                "help", "commands"
+                "help", "commands", "cancel"
             ]);
             const readOnlyTime = command !== "time" || args.length === 0;
             if (!settlementSafeCommands.has(command) || !readOnlyTime) return;
@@ -123,7 +123,7 @@
             ? String(opts.command).trim().toLowerCase()
             : "";
         const staffEmergencyCommands = new Set([
-            "rig", "unrig", "time", "addtime", "removetime", "naughty", "end"
+            "rig", "unrig", "time", "addtime", "removetime", "naughty", "end", "cancel"
         ]);
         const isEmergencyOperator =
             (activeHostKey && authorKey === activeHostKey) ||
@@ -960,6 +960,10 @@
         },
 
 
+        cancel(ctx) {
+            return requestGiveawayCancellation(ctx);
+        },
+
         end(ctx) {
             const { author, fancyName, args, giveawayData, reply } = ctx;
             // If host, always allow
@@ -983,6 +987,53 @@
             }
         }
     });
+
+    // Latch a distinct cancellation intent before entering asynchronous settlement.
+    function requestGiveawayCancellation(ctx) {
+        const { author, fancyName, args, giveawayData: data, source } = ctx;
+        if (!data || data !== giveawayData) return;
+        const authorKey = normalizeUserKey(author);
+        const hostKey = normalizeUserKey(data.host);
+        if (!authorKey || !hostKey) return;
+        const isHost = authorKey === hostKey;
+        const isStaff = !isHost && isAdmin(fancyName);
+        if (!isHost && !isStaff) return;
+        const actionReply = makeStaffAttributedReply(ctx);
+        if (isStaff && !args.length) {
+            actionReply(`[color=red]Specify the giveaway host to cancel it. Example: !cancel ${sanitizeNick(data.host)}[/color]`);
+            return;
+        }
+        // Explicit targets must never affect another host.
+        if (args.length && normalizeUserKey(args[0]) !== hostKey) return;
+        if (args.length > 1) {
+            actionReply("[color=red]Usage: !cancel [host][/color]");
+            return;
+        }
+        if (isGiveawaySettling(data) || data.settlement?.committed === true ||
+            data.cancellationIntent || getGiveawayRemainingMs(data) <= 0) {
+            actionReply("[color=red]Cancellation unavailable: entries are already closed or settlement has begun.[/color]");
+            return;
+        }
+        if (!canMutateActiveGiveaway()) return;
+        if (source === "panel" && !window.confirm(
+            "Cancel this giveaway? No winners will be drawn, no BON will go to the Pool, and sponsor contributions will be refunded."
+        )) return;
+
+        const cutoffTs = Math.min(Date.now(), Number(data.endTs));
+        if (!Number.isFinite(cutoffTs)) return;
+        data.cancellationIntent = { requestedBy: String(author), staff: isStaff, cutoffTs };
+        data.__closingIntent = true;
+        // Bound in-flight sponsor reads before the first awaited closing notice.
+        const tracker = window.__activeTracker;
+        if (tracker) {
+            const previousCutoff = optionalFiniteNumber(tracker.maxAcceptedCreatedAtTs);
+            tracker.maxAcceptedCreatedAtTs = previousCutoff === null
+                ? cutoffTs : Math.min(previousCutoff, cutoffTs);
+        }
+        logEvent("Giveaway cancellation requested",
+            `Requested by ${isStaff ? "staff" : "host"} ${sanitizeNick(author)} via !cancel | Cutoff=${new Date(cutoffTs).toISOString()}`);
+        return endGiveaway();
+    }
 
     function isHostOrAdmin(author, fancyName, host) {
         return normalizeUserKey(author) === normalizeUserKey(host) || isAdmin(fancyName);
@@ -1024,6 +1075,9 @@
             return `![color=#E50E68][b]${cmd}[/b][/color]`;
         }
 
+        if (ctx?.giveawayData && isHostOrAdmin(ctx.author, ctx.fancyName, ctx.giveawayData.host)) {
+            COMMANDS.push({ name: "end", setting: null }, { name: "cancel", setting: null });
+        }
         const helpText = "Commands are " + COMMANDS.map(({ name, setting }) =>
                                                         fmt(name, setting && GENERAL_SETTINGS[setting])
                                                        ).join(" - ") + ".";
@@ -1078,6 +1132,8 @@
                 );
                 return;
             }
+            // A cancellation can be latched while the balance request is in flight.
+            if (giveawayData.cancellationIntent) return;
             const currentPot = Math.max(0, Math.floor(Number(giveawayData.amount) || 0));
             const newTotal = currentPot + amount;
     

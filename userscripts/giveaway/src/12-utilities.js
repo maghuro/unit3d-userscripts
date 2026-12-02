@@ -393,7 +393,8 @@
             startedAt: giveawayStartTime ? giveawayStartTime.getTime() : null,
             endedAt: Date.now(),
             range: [data.startNum, data.endNum],
-            winningNumber: data.winningNumber,
+            winningNumber: p.cancellation ? null : data.winningNumber,
+            ...(p.cancellation ? { cancellation: { ...p.cancellation } } : {}),
             entrants: p.entrants,
             winnersDrawn: winners.length,
             baseWinners: data.baseWinnersAtStart || data.winnersNum,
@@ -475,7 +476,12 @@
         L.push(`Started         : ${rec.startedAt ? statementTimestamp(rec.startedAt) : "n/a"}`);
         L.push(`Ended           : ${statementTimestamp(rec.endedAt)}`);
         L.push(`Number range    : ${rec.range[0]} - ${rec.range[1]}`);
-        L.push(`Winning number  : ${rec.winningNumber}`);
+        if (rec.cancellation) {
+            L.push("Outcome         : CANCELLED");
+            L.push(`Cancelled by    : ${rec.cancellation.requestedBy} (${rec.cancellation.staff ? "staff" : "host"})`);
+            L.push(`Cancellation at : ${statementTimestamp(rec.cancellation.cutoffTs)}`);
+        }
+        L.push(`Winning number  : ${rec.cancellation ? "n/a (cancelled)" : rec.winningNumber}`);
         L.push(`Entrants        : ${rec.entrants}`);
         L.push(`Winners drawn   : ${rec.winnersDrawn} (base ${rec.baseWinners})`);
         L.push(`Script version  : ${rec.scriptVersion}`);

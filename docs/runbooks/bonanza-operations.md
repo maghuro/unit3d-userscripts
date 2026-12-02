@@ -90,3 +90,12 @@ location.reload();
 ```
 
 Never run a real giveaway while the REHEARSAL MODE banner is visible.
+
+### Cancel a giveaway without drawing winners
+
+- Host: `!cancel` or the Cancel action in the host panel (confirmation required).
+- Recognized staff: `!cancel <host>` in Main Chat. The target must match the active host.
+- Unlike `!end`, cancellation closes entries, freezes sponsor accounting, preserves host funding, refunds all recorded non-host sponsor contributions, and makes no BON Pool contribution, even if a Pool percentage was configured.
+- Cancellation is unavailable once normal settlement has begun. The cancellation intent and cutoff survive reload; an incomplete refund settlement must be retried through the existing verification/recovery workflow. Do not remove the snapshot or manually resend a gift of uncertain status.
+- Public notices identify the operator; the statement records the cancellation and refund verification. Cancelled giveaways do not count as completed giveaways in the hosted/largest rankings. Live entry and sponsor activity remains historical.
+- This is a cooperative userscript control, not a server-enforced moderation action. Older or modified host clients may ignore it. Test in Rehearsal Mode first.
