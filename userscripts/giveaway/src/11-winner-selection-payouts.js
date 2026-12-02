@@ -14,14 +14,18 @@
                 startButton.title = "Entries are closed; final settlement is in progress";
             }
         } catch {}
+        const cancellation = giveawayData.settlement?.financialPlan?.cancellation ||
+            giveawayData.cancellationIntent || null;
         const nowAtSettlement = Date.now();
         const scheduledEndTs = Number(giveawayData.endTs);
         const committedCutoffTs = Number(giveawayData?.settlement?.cutoffTs);
         const settlementCutoffTs = Number.isFinite(committedCutoffTs)
             ? committedCutoffTs
-            : (Number.isFinite(scheduledEndTs)
-                ? Math.min(nowAtSettlement, scheduledEndTs)
-                : nowAtSettlement);
+            : (cancellation
+                ? cancellation.cutoffTs
+                : (Number.isFinite(scheduledEndTs)
+                    ? Math.min(nowAtSettlement, scheduledEndTs)
+                    : nowAtSettlement));
 
         // ---- cross-tab guard ----
         // If another tab currently owns the giveaway (fresh heartbeat in the last
@@ -323,9 +327,14 @@
             const closedByTimer =
                 Number.isFinite(Number(scheduledEndTs)) &&
                 nowAtSettlement >= scheduledEndTs;
-            const closingMessage = closedByTimer
-                ? "⏱️ [b][color=#FFDE59]Time is up! Entries are now closed.[/color][/b] Finalising sponsor accounting and settlement…"
-                : "⏱️ [b][color=#FFDE59]Entries are now closed by the host.[/color][/b] Finalising sponsor accounting and settlement…";
+            const closingMessage = cancellation
+                ? (cancellation.staff
+                    ? `👮 [b][color=#5DE2E7]Staff action by ${sanitizeNick(cancellation.requestedBy)}:[/color][/b] Cancellation requested for ${sanitizeNick(giveawayData.host)}’s giveaway.`
+                    : `🚫 [b][color=#FFDE59]Cancellation requested[/color][/b] by host ${sanitizeNick(giveawayData.host)}.`) +
+                    " Entries are closed. Checking sponsor contributions…"
+                : closedByTimer
+                    ? "⏱️ [b][color=#FFDE59]Time is up! Entries are now closed.[/color][/b] Finalising sponsor accounting and settlement…"
+                    : "⏱️ [b][color=#FFDE59]Entries are now closed by the host.[/color][/b] Finalising sponsor accounting and settlement…";
             const preparedClosingMessage = prepareOutgoingMessage(closingMessage);
 
             try {
@@ -487,14 +496,15 @@
                 riggedMode: !!riggedMode
             };
 
-            if (numberEntries.size === 0) {
+            if (cancellation || numberEntries.size === 0) {
                 return {
                     version: 1,
-                    mode: donationPercent > 0 ? "no-entries-pool" : "no-entries-refund",
+                    mode: cancellation ? "cancelled-refund" : (donationPercent > 0 ? "no-entries-pool" : "no-entries-refund"),
+                    ...(cancellation ? { cancellation: { ...cancellation }, entrantsTotal: numberEntries.size } : {}),
                     potTotal,
                     sponsoredTotal,
                     hostFundedTotal,
-                    donationPercent,
+                    donationPercent: cancellation ? 0 : donationPercent,
                     refunds: getNonHostSponsorContributions(giveawayData)
                         .map(item => ({ name: item.name, amount: item.amount })),
                     rawState
@@ -687,7 +697,7 @@
         // settlement reaches a terminal state; gift/pool ledgers retain the
         // per-transfer attempt state, so a crash can resume without double-paying.
         if (!giveawayData.settlement || giveawayData.settlement.committed !== true) {
-            const committedWinningNumber = numberEntries.size > 0
+            const committedWinningNumber = !cancellation && numberEntries.size > 0
                 ? getRandomInt(giveawayData.startNum, giveawayData.endNum)
                 : null;
             giveawayData.winningNumber = committedWinningNumber;
@@ -702,13 +712,16 @@
             giveawayData.settlement.financialPlan = buildSettlementFinancialPlan();
             logEvent(
                 "Settlement committed",
-                numberEntries.size > 0
-                    ? `Cutoff=${new Date(settlementCutoffTs).toISOString()} | Winning number=${committedWinningNumber}`
-                    : `Cutoff=${new Date(settlementCutoffTs).toISOString()} | No entrants`
+                cancellation
+                    ? `Cutoff=${new Date(settlementCutoffTs).toISOString()} | Cancelled by ${sanitizeNick(cancellation.requestedBy)} | Entrants=${numberEntries.size}`
+                    : numberEntries.size > 0
+                        ? `Cutoff=${new Date(settlementCutoffTs).toISOString()} | Winning number=${committedWinningNumber}`
+                        : `Cutoff=${new Date(settlementCutoffTs).toISOString()} | No entrants`
             );
         } else {
-            giveawayData.winningNumber = Number.isFinite(Number(giveawayData.settlement.winningNumber))
-                ? Number(giveawayData.settlement.winningNumber)
+            const savedWinningNumber = giveawayData.settlement.winningNumber;
+            giveawayData.winningNumber = savedWinningNumber != null && Number.isFinite(Number(savedWinningNumber))
+                ? Number(savedWinningNumber)
                 : null;
             giveawayData.settlement.phase = "settling";
 
@@ -745,6 +758,15 @@
         // Already-attempted gifts/pool transfers are verification-only work and
         // MUST NOT be budgeted again or resent automatically.
         const settlementPlan = giveawayData.settlement.financialPlan;
+        const cancelledSettlement = settlementPlan.mode === "cancelled-refund";
+        if (cancellation && (!cancelledSettlement ||
+            !snapshotGiveaway({ force: true, verifyWrite: true }))) {
+            pauseSettlementForRetry(
+                "Cancellation paused (financial plan not durable)",
+                "Refusing to move BON without a persisted refund-only cancellation plan."
+            );
+            return;
+        }
         const settlementSelfKeys = resolveSelfKeys(giveawayData.host);
         const settlementGiveawayId = getActiveGiveawayId();
 
@@ -801,7 +823,7 @@
                 return poolNeedsNewTransfer(poolOutflow) ? poolOutflow : 0;
             }
 
-            if (settlementPlan.mode === "no-entries-refund") {
+            if (settlementPlan.mode === "no-entries-refund" || cancelledSettlement) {
                 return (Array.isArray(settlementPlan.refunds) ? settlementPlan.refunds : [])
                     .reduce((sum, item) => {
                         const amount = Math.max(0, Math.floor(Number(item?.amount) || 0));
@@ -842,11 +864,11 @@
             }
         }
 
-        // Sponsor acknowledgement is independent of whether anyone entered. Gifts
-        // were already received and the final sync above has frozen the authoritative
-        // sponsor state, so thank sponsors (and preserve their notes) in either path.
+        // Normal settlement acknowledges sponsors even with no entrants.
+        // Cancellation has its own refund breakdown; avoid celebratory duplicate
+        // announcements. Sponsor notes remain available in the financial statement.
         const finalSponsoredTotal = Math.max(0, Math.floor(Number(settlementPlan.sponsoredTotal) || 0));
-        if (finalSponsoredTotal > 0) {
+        if (!cancelledSettlement && finalSponsoredTotal > 0) {
             const sponsorsMessage = buildSponsorsSummaryMessage(giveawayData);
             if (
                 sponsorsMessage &&
@@ -870,12 +892,12 @@
         // No entries → no winners. Settlement follows the selected BON Pool mode:
         //   - Pool > 0: 100% of the final pot goes to BON Pool.
         //   - Pool = 0: host funding stays with the host and sponsors are refunded in full.
-        if (numberEntries.size === 0) {
+        if (cancelledSettlement || numberEntries.size === 0) {
             const noEntryTotal = Math.max(0, Math.floor(Number(settlementPlan.potTotal) || 0));
             const noEntryHostFunded = Math.max(0, Math.floor(Number(settlementPlan.hostFundedTotal) || 0));
             const noEntryPoolPct = normalizeDonationPercent(settlementPlan.donationPercent);
 
-            if (noEntryPoolPct > 0) {
+            if (!cancelledSettlement && noEntryPoolPct > 0) {
                 if (!(await sendSettlementMessage(
                     `Unfortunately, no one has entered the giveaway, so there are no winners.\n` +
                     `💙 The full pot of [b][color=${BONANZA.GIVEAWAY_COLOR}]${fmtBONCurrency(noEntryTotal)} BON[/color][/b] will be contributed directly to the [b]${BONANZA.FUND_NAME}[/b].`,
@@ -994,14 +1016,17 @@
                     .join(" · ");
 
                 if (!(await sendSettlementMessage(
-                    `Unfortunately, no one has entered the giveaway, so there are no winners.\n` +
-                    `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} BON Pool is [b]0%[/b]: ` +
-                    `the host-funded [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b] remains with the host.` +
+                    (cancelledSettlement
+                        ? `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} [b]Cancellation breakdown:[/b] ` +
+                          `The host retains [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b]. No prizes or BON Pool contribution.`
+                        : `Unfortunately, no one has entered the giveaway, so there are no winners.\n` +
+                          `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} BON Pool is [b]0%[/b]: ` +
+                          `the host-funded [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b] remains with the host.`) +
                     (refundList
                         ? ` Sponsor contributions will be returned in full: ${refundList}.`
                         : ` There are no sponsor contributions to return.`),
-                    "zero-entry refund outcome",
-                    "zero-entry-refund-outcome"
+                    cancelledSettlement ? "cancellation refund outcome" : "zero-entry refund outcome",
+                    cancelledSettlement ? "cancellation-refund-outcome" : "zero-entry-refund-outcome"
                 ))) return;
 
                 const refundExpectedGifts = [];
@@ -1154,8 +1179,8 @@
                 }
 
                 logEvent(
-                    "Giveaway ended",
-                    `Entrants=0 | Winners=0 | Pool=0% | Host retained=${fmtBONCurrency(noEntryHostFunded)} BON | Sponsor refunds=${fmtBONCurrency(refundTotal)} BON | Total=${fmtBONCurrency(noEntryTotal)} BON`
+                    cancelledSettlement ? "Cancellation refunds initiated" : "Giveaway ended",
+                    `Entrants=${cancelledSettlement ? settlementPlan.entrantsTotal : 0} | Winners=0 | Pool=0% | Host retained=${fmtBONCurrency(noEntryHostFunded)} BON | Sponsor refunds=${fmtBONCurrency(refundTotal)} BON | Total=${fmtBONCurrency(noEntryTotal)} BON`
                 );
 
                 try {
@@ -1166,7 +1191,8 @@
                         donations: [],
                         split: null,
                         poolStatus: "none (0% BON Pool; sponsor contributions returned)",
-                        entrants: 0,
+                        entrants: cancelledSettlement ? settlementPlan.entrantsTotal : 0,
+                        cancellation: cancelledSettlement ? settlementPlan.cancellation : null,
                         refunds: refundRecords
                     });
                     if (currentStatement) {
@@ -1214,8 +1240,22 @@
                     return;
                 }
 
+                if (cancelledSettlement) {
+                    if (!(await sendSettlementMessage(
+                        `✅ [b][color=#1DDC5D]Giveaway cancelled.[/color][/b] ` +
+                        (REHEARSAL_MODE
+                            ? (sponsorRefunds.length ? "Sponsor refunds simulated; no BON moved." : "No sponsor refunds required; no BON moved (simulation).")
+                            : (sponsorRefunds.length ? `All sponsor refunds confirmed: [b][color=#ffc00a]${fmtBONCurrency(refundTotal)} BON[/color][/b].` : "No sponsor refunds required.")),
+                        "cancellation complete",
+                        "cancellation-complete"
+                    ))) return;
+                    logEvent("Giveaway cancelled", `Sponsor refunds=${fmtBONCurrency(refundTotal)} BON | Host retained=${fmtBONCurrency(noEntryHostFunded)} BON`);
+                }
+
                 try {
-                    if (!giveawayData.settlement?.statsRecorded) {
+                    // Live entry/sponsor activity is retained, but do not inflate
+                    // completed-giveaway/hosted/largest statistics.
+                    if (!cancelledSettlement && !giveawayData.settlement?.statsRecorded) {
                         recordGiveawayStats(
                             giveawayData,
                             [],

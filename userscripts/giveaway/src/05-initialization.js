@@ -1355,6 +1355,7 @@
                     sponsorGiftMessages: Array.isArray(giveawayData.sponsorGiftMessages)
                         ? giveawayData.sponsorGiftMessages
                         : [],
+                    cancellationIntent: giveawayData.cancellationIntent ? { ...giveawayData.cancellationIntent } : null,
                     closingIntent: giveawayData.__closingIntent === true,
                     closingNoticeSent: giveawayData.__closingNoticeSent === true,
                     closingNoticeProgress:
@@ -1479,6 +1480,7 @@
             const overdueMs = Date.now() - endTs;
             const committedSettlement = snap.giveawayData?.settlement?.committed === true;
             const closingSettlementLatched =
+                !!snap.giveawayData?.cancellationIntent ||
                 snap.giveawayData?.closingIntent === true ||
                 snap.giveawayData?.closingNoticeSent === true ||
                 snap.giveawayData?.settlement?.phase === "settling";
@@ -1655,6 +1657,7 @@
             giveawayData.__sponsorAccountingVerified = false;
 
             giveawayData.__closingIntent =
+                !!giveawayData.cancellationIntent ||
                 giveawayData.closingIntent === true ||
                 giveawayData.closingNoticeSent === true ||
                 giveawayData?.settlement?.committed === true ||
@@ -1679,8 +1682,10 @@
                 giveawayData.settlement.committed === true;
             if (!committedSettlement) {
                 giveawayData.winningNumber = null;
-            } else if (Number.isFinite(Number(giveawayData.settlement.winningNumber))) {
-                giveawayData.winningNumber = Number(giveawayData.settlement.winningNumber);
+            } else {
+                const restoredNumber = giveawayData.settlement.winningNumber;
+                giveawayData.winningNumber = restoredNumber != null && Number.isFinite(Number(restoredNumber))
+                    ? Number(restoredNumber) : null;
             }
             giveawayData.donationPercent = normalizeDonationPercent(giveawayData.donationPercent);
             if (donationPercentInput) donationPercentInput.value = String(giveawayData.donationPercent);
@@ -1857,6 +1862,7 @@
                     : true,
                 maxAcceptedCreatedAtTs:
                     optionalFiniteNumber(giveawayData?.settlement?.cutoffTs) ??
+                    optionalFiniteNumber(giveawayData?.cancellationIntent?.cutoffTs) ??
                     (savedTracker ? optionalFiniteNumber(savedTracker.maxAcceptedCreatedAtTs) : null)
             });
             window.__activeTracker = tracker;

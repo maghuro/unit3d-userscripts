@@ -546,7 +546,7 @@
 
     // only run the cooldown/spam‑detection logic on available commands
     const baseCommands = ["time", "entries", "help", "commands", "bon", "range", "gift","random", "number", "free", "lucky", "luckye", "rig", "unrig", "stats", "top", "most", "sponsors", "unlucky", "largest", "scale"];
-    const hostCommands = ["addtime", "removetime", "reminder", "addbon", "end", "winners", "maxwinners", "naughty"];
+    const hostCommands = ["addtime", "removetime", "reminder", "addbon", "end", "cancel", "winners", "maxwinners", "naughty"];
     const validCommands = new Set([
         ...baseCommands,
         ...hostCommands
@@ -595,8 +595,10 @@
                       { name: "action", label: "Action", type: "select", required: true, placeholder: "action", options: [{ label: "Add", value: "add" }, { label: "Remove", value: "remove" }, { label: "List", value: "list" }], validate: (v) => /^(add|remove|list)$/i.test(String(v || "").trim()), hint: "Use add, remove, or list." },
                       { name: "username", label: "User", type: "username", required: false, placeholder: "username", requiredWhen: (all) => /^(add|remove)$/i.test(String(all.action || "").trim()), hint: "Username is required for add/remove." }
                   ] },
-        end: { label: "End", section: "giveaway", description: "End the active giveaway.", usage: "!end [host]", requiresGiveaway: true, hostOnly: true,
+        end: { label: "End", section: "giveaway", description: "End the active giveaway and settle prizes.", usage: "!end [host]", requiresGiveaway: true, hostOnly: true,
               args: [{ name: "host", label: "Host", type: "username", required: false, placeholder: "optional host" }] },
+        cancel: { label: "Cancel", section: "giveaway", description: "Cancel without drawing winners or contributing to the BON Pool; return sponsor contributions.", usage: "!cancel [host]", requiresGiveaway: true, hostOnly: true,
+                  args: [{ name: "host", label: "Host", type: "username", required: false, placeholder: "optional host" }] },
     });
 
     // Declared early so UI init paths can safely reference this object before command handlers are populated.
