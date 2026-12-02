@@ -8306,7 +8306,10 @@ body.host-panel-dragging * {
                 Number.isFinite(Number(scheduledEndTs)) &&
                 nowAtSettlement >= scheduledEndTs;
             const closingMessage = cancellation
-                ? `${cancellation.staff ? "👮 [b][color=#5DE2E7]Staff action by " : "[b]Host action by "}${sanitizeNick(cancellation.requestedBy)}${cancellation.staff ? "[/color]" : ""}:[/b] Cancellation requested for [b]${sanitizeNick(giveawayData.host)}[/b]. Entries are closed. Finalising sponsor refunds; no winners or BON Pool contribution will be made.`
+                ? (cancellation.staff
+                    ? `👮 [b][color=#5DE2E7]Staff action by ${sanitizeNick(cancellation.requestedBy)}:[/color][/b] Cancellation requested for ${sanitizeNick(giveawayData.host)}’s giveaway.`
+                    : `🚫 [b][color=#FFDE59]Cancellation requested[/color][/b] by host ${sanitizeNick(giveawayData.host)}.`) +
+                    " Entries are closed. Checking sponsor contributions…"
                 : closedByTimer
                     ? "⏱️ [b][color=#FFDE59]Time is up! Entries are now closed.[/color][/b] Finalising sponsor accounting and settlement…"
                     : "⏱️ [b][color=#FFDE59]Entries are now closed by the host.[/color][/b] Finalising sponsor accounting and settlement…";
@@ -8839,11 +8842,11 @@ body.host-panel-dragging * {
             }
         }
 
-        // Sponsor acknowledgement is independent of whether anyone entered. Gifts
-        // were already received and the final sync above has frozen the authoritative
-        // sponsor state, so thank sponsors (and preserve their notes) in either path.
+        // Normal settlement acknowledges sponsors even with no entrants.
+        // Cancellation has its own refund breakdown; avoid celebratory duplicate
+        // announcements. Sponsor notes remain available in the financial statement.
         const finalSponsoredTotal = Math.max(0, Math.floor(Number(settlementPlan.sponsoredTotal) || 0));
-        if (finalSponsoredTotal > 0) {
+        if (!cancelledSettlement && finalSponsoredTotal > 0) {
             const sponsorsMessage = buildSponsorsSummaryMessage(giveawayData);
             if (
                 sponsorsMessage &&
@@ -8992,10 +8995,11 @@ body.host-panel-dragging * {
 
                 if (!(await sendSettlementMessage(
                     (cancelledSettlement
-                        ? `[b]Giveaway cancellation:[/b] no winners will be drawn.\n`
-                        : `Unfortunately, no one has entered the giveaway, so there are no winners.\n`) +
-                    `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} BON Pool is [b]0%[/b]: ` +
-                    `the host-funded [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b] remains with the host.` +
+                        ? `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} [b]Cancellation breakdown:[/b] ` +
+                          `The host retains [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b]. No prizes or BON Pool contribution.`
+                        : `Unfortunately, no one has entered the giveaway, so there are no winners.\n` +
+                          `${bridgeMarker(BRIDGE_MARKERS.SPONSORS, "↩️")} BON Pool is [b]0%[/b]: ` +
+                          `the host-funded [b][color=#ffc00a]${fmtBONCurrency(noEntryHostFunded)} BON[/color][/b] remains with the host.`) +
                     (refundList
                         ? ` Sponsor contributions will be returned in full: ${refundList}.`
                         : ` There are no sponsor contributions to return.`),
@@ -9216,9 +9220,10 @@ body.host-panel-dragging * {
 
                 if (cancelledSettlement) {
                     if (!(await sendSettlementMessage(
-                        `[b]Giveaway cancelled[/b] by ${settlementPlan.cancellation.staff ? "staff " : "host "}${sanitizeNick(settlementPlan.cancellation.requestedBy)}. ` +
-                        (REHEARSAL_MODE ? "Sponsor refunds simulated; no BON moved." : "All sponsor refunds confirmed.") +
-                        " No winners; no BON Pool contribution.",
+                        `✅ [b][color=#1DDC5D]Giveaway cancelled.[/color][/b] ` +
+                        (REHEARSAL_MODE
+                            ? (sponsorRefunds.length ? "Sponsor refunds simulated; no BON moved." : "No sponsor refunds required; no BON moved (simulation).")
+                            : (sponsorRefunds.length ? `All sponsor refunds confirmed: [b][color=#ffc00a]${fmtBONCurrency(refundTotal)} BON[/color][/b].` : "No sponsor refunds required.")),
                         "cancellation complete",
                         "cancellation-complete"
                     ))) return;

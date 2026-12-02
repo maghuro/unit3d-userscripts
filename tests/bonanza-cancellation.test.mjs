@@ -100,3 +100,16 @@ test("durable cancellation bypasses draw and Pool, reuses sponsor refund and ver
     assert.ok(verify >= 0 && complete > verify);
     assert.match(payoutSource, /if \(!cancelledSettlement && !giveawayData\.settlement\?\.statsRecorded\)/);
 });
+
+
+test("cancellation messages distinguish pending requests, financial breakdown and confirmed completion", () => {
+    assert.match(payoutSource, /Staff action by .*Cancellation requested for/);
+    assert.match(payoutSource, /Cancellation requested.*by host/);
+    assert.match(payoutSource, /Checking sponsor contributions/);
+    assert.match(payoutSource, /Cancellation breakdown/);
+    assert.match(payoutSource, /No prizes or BON Pool contribution/);
+    assert.match(payoutSource, /if \(!cancelledSettlement && finalSponsoredTotal > 0\)/);
+    assert.match(payoutSource, /All sponsor refunds confirmed:/);
+    assert.match(payoutSource, /No sponsor refunds required/);
+    assert.match(payoutSource, /Sponsor refunds simulated; no BON moved/);
+});
