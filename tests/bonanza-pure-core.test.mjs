@@ -556,6 +556,7 @@ test("parseGiftHistoryPage keeps decimal BON correct and normalizes No note", ()
 test("the committed settlement planner reproduces the audited winners and totals", () => {
   const financial = loadFinancialFunctions();
   const context = makeContext({
+    cancellation: null, // normal draw, not a cancellation
     normalizeDonationPercent: financial.normalizeDonationPercent,
     computeDonationSplit: financial.computeDonationSplit,
     giveawayData: {
